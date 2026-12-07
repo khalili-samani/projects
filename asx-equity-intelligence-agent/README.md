@@ -1,11 +1,8 @@
 # ASX Equity Intelligence Agent
 
-![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-blue)
-![LangGraph](https://img.shields.io/badge/Workflow-LangGraph-orange)
-![DuckDB](https://img.shields.io/badge/Database-DuckDB-yellow)
-![Tests](https://img.shields.io/badge/Tests-70%20passing-brightgreen)
-![Coverage](https://img.shields.io/badge/Statement%20Coverage-71%25-brightgreen)
-![Licence](https://img.shields.io/badge/Licence-MIT-green)
+**Python 3.11 / 3.12** · **LangGraph** · **DuckDB** · **Scikit-learn** · **MIT Licence**
+
+**Validation snapshot:** 70 automated tests passing · 71% statement coverage (Windows, Python 3.12).
 
 **A five-agent, Python-based equity research workflow for the Australian Securities Exchange (ASX).**
 
@@ -645,7 +642,7 @@ Runtime DuckDB files and newly generated research reports are excluded from Git 
 
 ## Screenshots
 
-The repository includes screenshots from earlier development and validation runs. They illustrate the execution and reporting workflow, not current market predictions.
+The screenshot references below are relative to this README. They display on GitHub when the corresponding PNG files are committed under `screenshots/`. They illustrate earlier development and validation runs, not current market predictions.
 
 ### Pipeline execution
 

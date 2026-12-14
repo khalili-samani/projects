@@ -1,8 +1,10 @@
+
 """Typed loading and validation for optimisation scenarios."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -13,11 +15,24 @@ ResourceKind = Literal[
     "category",
 ]
 
+ObjectiveStrategy = Literal[
+    "baseline_recovery",
+    "absolute_waiting",
+    "absolute_long_waits",
+    "hybrid",
+]
 
-@dataclass(
-    frozen=True,
-    slots=True,
+SUPPORTED_OBJECTIVE_STRATEGIES = frozenset(
+    {
+        "baseline_recovery",
+        "absolute_waiting",
+        "absolute_long_waits",
+        "hybrid",
+    }
 )
+
+
+@dataclass(frozen=True, slots=True)
 class ScenarioMetadata:
     """Human-readable metadata describing an optimisation scenario."""
 
@@ -28,10 +43,7 @@ class ScenarioMetadata:
     notes: str
 
 
-@dataclass(
-    frozen=True,
-    slots=True,
-)
+@dataclass(frozen=True, slots=True)
 class CapacityConfig:
     """Capacity assumptions supplied to the optimisation model."""
 
@@ -39,32 +51,120 @@ class CapacityConfig:
     default_max_additional_cases_per_service: int
 
 
-@dataclass(
-    frozen=True,
-    slots=True,
-)
+@dataclass(frozen=True, slots=True)
 class ObjectiveConfig:
-    """Objective weights used by the optimisation model."""
+    """Strategy and weights used by the optimisation model.
+
+    Existing configurations remain backwards compatible because
+    baseline_recovery is the default objective strategy.
+
+    Weight semantics depend on the selected strategy:
+
+    baseline_recovery:
+        waiting_weight controls the constant recovery component.
+        long_wait_weight controls relative long-wait burden.
+
+    absolute_waiting:
+        waiting_weight controls normalised waiting volume.
+
+    absolute_long_waits:
+        long_wait_weight controls normalised long-wait volume.
+
+    hybrid:
+        waiting_weight controls normalised waiting volume.
+        long_wait_weight controls normalised long-wait volume.
+        relative_long_wait_weight controls relative long-wait burden.
+    """
 
     waiting_weight: int
     long_wait_weight: int
+    strategy: ObjectiveStrategy = "baseline_recovery"
+    relative_long_wait_weight: int = 0
+
+    def __post_init__(self) -> None:
+        """Validate strategy-specific objective invariants."""
+        if self.strategy not in SUPPORTED_OBJECTIVE_STRATEGIES:
+            raise ValueError(
+                "Unsupported objective strategy: "
+                f"{self.strategy!r}."
+            )
+
+        weights = {
+            "waiting_weight": self.waiting_weight,
+            "long_wait_weight": self.long_wait_weight,
+            "relative_long_wait_weight": (
+                self.relative_long_wait_weight
+            ),
+        }
+
+        for name, value in weights.items():
+            if isinstance(value, bool) or not isinstance(
+                value,
+                int,
+            ):
+                raise ValueError(
+                    f"Objective field {name!r} must be an integer."
+                )
+
+            if value < 0:
+                raise ValueError(
+                    f"Objective field {name!r} must not be negative."
+                )
+
+        if not any(weights.values()):
+            raise ValueError(
+                "At least one objective weight must be greater than zero."
+            )
+
+        if self.strategy == "baseline_recovery":
+            if self.relative_long_wait_weight != 0:
+                raise ValueError(
+                    "relative_long_wait_weight must be zero for "
+                    "the baseline_recovery strategy."
+                )
+
+        elif self.strategy == "absolute_waiting":
+            if self.waiting_weight == 0:
+                raise ValueError(
+                    "waiting_weight must be greater than zero for "
+                    "the absolute_waiting strategy."
+                )
+
+            if (
+                self.long_wait_weight != 0
+                or self.relative_long_wait_weight != 0
+            ):
+                raise ValueError(
+                    "Only waiting_weight may be positive for "
+                    "the absolute_waiting strategy."
+                )
+
+        elif self.strategy == "absolute_long_waits":
+            if self.long_wait_weight == 0:
+                raise ValueError(
+                    "long_wait_weight must be greater than zero for "
+                    "the absolute_long_waits strategy."
+                )
+
+            if (
+                self.waiting_weight != 0
+                or self.relative_long_wait_weight != 0
+            ):
+                raise ValueError(
+                    "Only long_wait_weight may be positive for "
+                    "the absolute_long_waits strategy."
+                )
 
 
-@dataclass(
-    frozen=True,
-    slots=True,
-)
+@dataclass(frozen=True, slots=True)
 class ConstraintConfig:
-    """Constraint switches controlling baseline model behaviour."""
+    """Constraint switches controlling model behaviour."""
 
     enforce_waiting_volume_ceiling: bool
     enforce_service_capacity_ceiling: bool
 
 
-@dataclass(
-    frozen=True,
-    slots=True,
-)
+@dataclass(frozen=True, slots=True)
 class SolverConfig:
     """OR-Tools solver settings."""
 
@@ -73,10 +173,7 @@ class SolverConfig:
     random_seed: int
 
 
-@dataclass(
-    frozen=True,
-    slots=True,
-)
+@dataclass(frozen=True, slots=True)
 class OptimisationScenario:
     """Complete validated optimisation scenario."""
 
@@ -91,16 +188,6 @@ def load_scenario(
     path: Path,
 ) -> OptimisationScenario:
     """Load and validate an optimisation scenario YAML file.
-
-    Parameters
-    ----------
-    path:
-        Path to a YAML scenario configuration.
-
-    Returns
-    -------
-    OptimisationScenario
-        Fully validated, immutable scenario configuration.
 
     Raises
     ------
@@ -121,31 +208,21 @@ def load_scenario(
 
     try:
         raw = yaml.safe_load(
-            path.read_text(
-                encoding="utf-8"
-            )
+            path.read_text(encoding="utf-8")
         )
     except yaml.YAMLError as exc:
         raise ValueError(
             f"Scenario YAML could not be parsed: {path}"
         ) from exc
 
-    if not isinstance(
-        raw,
-        dict,
-    ):
+    if not isinstance(raw, dict):
         raise ValueError(
             "Scenario YAML must contain a mapping at the root."
         )
 
-    data = cast(
-        dict[str, Any],
-        raw,
-    )
+    data = cast(dict[str, Any], raw)
 
-    return parse_scenario(
-        data
-    )
+    return parse_scenario(data)
 
 
 def parse_scenario(
@@ -202,9 +279,9 @@ def parse_scenario(
 
     if not scenario.synthetic_assumptions:
         raise ValueError(
-            "Phase 5 scenario configurations must explicitly declare "
-            "synthetic_assumptions: true unless a future scenario "
-            "is backed by independently verified capacity data."
+            "Optimisation scenario configurations must explicitly "
+            "declare synthetic_assumptions: true unless a future "
+            "scenario is backed by independently verified capacity data."
         )
 
     capacity = CapacityConfig(
@@ -220,24 +297,9 @@ def parse_scenario(
         ),
     )
 
-    objective = ObjectiveConfig(
-        waiting_weight=_required_non_negative_int(
-            objective_section,
-            "waiting_weight",
-        ),
-        long_wait_weight=_required_non_negative_int(
-            objective_section,
-            "long_wait_weight",
-        ),
+    objective = _parse_objective_config(
+        objective_section
     )
-
-    if (
-        objective.waiting_weight == 0
-        and objective.long_wait_weight == 0
-    ):
-        raise ValueError(
-            "At least one objective weight must be greater than zero."
-        )
 
     constraints = ConstraintConfig(
         enforce_waiting_volume_ceiling=_required_bool(
@@ -274,6 +336,91 @@ def parse_scenario(
     )
 
 
+def _parse_objective_config(
+    data: dict[str, Any],
+) -> ObjectiveConfig:
+    """Parse objective strategy and strategy-specific weights."""
+    supported_fields = {
+        "strategy",
+        "waiting_weight",
+        "long_wait_weight",
+        "relative_long_wait_weight",
+    }
+
+    unexpected_fields = (
+        set(data) - supported_fields
+    )
+
+    if unexpected_fields:
+        formatted = ", ".join(
+            sorted(unexpected_fields)
+        )
+
+        raise ValueError(
+            "Unsupported objective configuration field(s): "
+            f"{formatted}."
+        )
+
+    strategy = _optional_objective_strategy(
+        data
+    )
+
+    waiting_weight = _required_non_negative_int(
+        data,
+        "waiting_weight",
+    )
+
+    long_wait_weight = _required_non_negative_int(
+        data,
+        "long_wait_weight",
+    )
+
+    relative_long_wait_weight = (
+        _optional_non_negative_int(
+            data,
+            "relative_long_wait_weight",
+            default=0,
+        )
+    )
+
+    return ObjectiveConfig(
+        waiting_weight=waiting_weight,
+        long_wait_weight=long_wait_weight,
+        strategy=strategy,
+        relative_long_wait_weight=(
+            relative_long_wait_weight
+        ),
+    )
+
+
+def _optional_objective_strategy(
+    data: dict[str, Any],
+) -> ObjectiveStrategy:
+    """Return the requested strategy or the legacy baseline default."""
+    if "strategy" not in data:
+        return "baseline_recovery"
+
+    value = _required_text(
+        data,
+        "strategy",
+    ).casefold()
+
+    if value not in SUPPORTED_OBJECTIVE_STRATEGIES:
+        supported = ", ".join(
+            sorted(SUPPORTED_OBJECTIVE_STRATEGIES)
+        )
+
+        raise ValueError(
+            "Unsupported objective strategy "
+            f"{value!r}. Supported strategies: {supported}."
+        )
+
+    return cast(
+        ObjectiveStrategy,
+        value,
+    )
+
+
 def _required_mapping(
     data: dict[str, Any],
     key: str,
@@ -284,27 +431,16 @@ def _required_mapping(
             f"Scenario configuration is missing section {key!r}."
         )
 
-    value = data[
-        key
-    ]
+    value = data[key]
 
-    if not isinstance(
-        value,
-        dict,
-    ):
+    if not isinstance(value, dict):
         raise ValueError(
             f"Scenario section {key!r} must be a mapping."
         )
 
     return {
-        str(
-            nested_key
-        ): nested_value
-        for (
-            nested_key,
-            nested_value,
-        )
-        in value.items()
+        str(nested_key): nested_value
+        for nested_key, nested_value in value.items()
     }
 
 
@@ -318,14 +454,9 @@ def _required_text(
             f"Missing required scenario field {key!r}."
         )
 
-    value = data[
-        key
-    ]
+    value = data[key]
 
-    if not isinstance(
-        value,
-        str,
-    ):
+    if not isinstance(value, str):
         raise ValueError(
             f"Scenario field {key!r} must be a string."
         )
@@ -372,14 +503,9 @@ def _required_bool(
             f"Missing required scenario field {key!r}."
         )
 
-    value = data[
-        key
-    ]
+    value = data[key]
 
-    if not isinstance(
-        value,
-        bool,
-    ):
+    if not isinstance(value, bool):
         raise ValueError(
             f"Scenario field {key!r} must be a boolean."
         )
@@ -397,19 +523,11 @@ def _required_non_negative_int(
             f"Missing required scenario field {key!r}."
         )
 
-    value = data[
-        key
-    ]
+    value = data[key]
 
-    if (
-        isinstance(
-            value,
-            bool,
-        )
-        or not isinstance(
-            value,
-            int,
-        )
+    if isinstance(value, bool) or not isinstance(
+        value,
+        int,
     ):
         raise ValueError(
             f"Scenario field {key!r} must be an integer."
@@ -420,9 +538,22 @@ def _required_non_negative_int(
             f"Scenario field {key!r} must not be negative."
         )
 
-    return cast(
-        int,
-        value,
+    return cast(int, value)
+
+
+def _optional_non_negative_int(
+    data: dict[str, Any],
+    key: str,
+    *,
+    default: int,
+) -> int:
+    """Return an optional non-negative integer."""
+    if key not in data:
+        return default
+
+    return _required_non_negative_int(
+        data,
+        key,
     )
 
 
@@ -448,35 +579,30 @@ def _required_positive_float(
     data: dict[str, Any],
     key: str,
 ) -> float:
-    """Return a required strictly positive numeric value."""
+    """Return a required finite, strictly positive numeric value."""
     if key not in data:
         raise ValueError(
             f"Missing required scenario field {key!r}."
         )
 
-    value = data[
-        key
-    ]
+    value = data[key]
 
-    if isinstance(
-        value,
-        bool,
-    ):
+    if isinstance(value, bool):
         raise ValueError(
             f"Scenario field {key!r} must be numeric."
         )
 
-    if not isinstance(
-        value,
-        int | float,
-    ):
+    if not isinstance(value, int | float):
         raise ValueError(
             f"Scenario field {key!r} must be numeric."
         )
 
-    numeric = float(
-        value
-    )
+    numeric = float(value)
+
+    if not isfinite(numeric):
+        raise ValueError(
+            f"Scenario field {key!r} must be finite."
+        )
 
     if numeric <= 0:
         raise ValueError(

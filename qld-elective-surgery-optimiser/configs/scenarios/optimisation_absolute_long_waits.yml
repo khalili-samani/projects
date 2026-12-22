@@ -1,0 +1,38 @@
+
+scenario:
+  name: absolute_long_wait_recovery
+
+  description: >
+    Synthetic capacity allocation scenario that prioritises
+    facility-service combinations with larger observed
+    long-wait populations.
+
+  resource_kind: specialty
+
+  synthetic_assumptions: true
+
+  notes: >
+    Capacity values are hypothetical modelling assumptions.
+    The objective prioritises normalised absolute long-wait
+    volume rather than relative long-wait share.
+    Results do not represent clinical recommendations or
+    observed Queensland Health operating capacity.
+
+capacity:
+  total_additional_cases: 100
+  default_max_additional_cases_per_service: 25
+
+objective:
+  strategy: absolute_long_waits
+  waiting_weight: 0
+  long_wait_weight: 1
+  relative_long_wait_weight: 0
+
+constraints:
+  enforce_waiting_volume_ceiling: true
+  enforce_service_capacity_ceiling: true
+
+solver:
+  max_time_seconds: 30
+  num_search_workers: 1
+  random_seed: 0

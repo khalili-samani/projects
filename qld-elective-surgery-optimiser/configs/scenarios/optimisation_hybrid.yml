@@ -1,0 +1,39 @@
+
+scenario:
+  name: hybrid_capacity_recovery
+
+  description: >
+    Synthetic capacity allocation scenario combining absolute
+    waiting burden, absolute long-wait burden and relative
+    long-wait share within one weighted objective.
+
+  resource_kind: specialty
+
+  synthetic_assumptions: true
+
+  notes: >
+    Capacity values and objective weights are hypothetical
+    modelling assumptions for comparative scenario analysis.
+    The selected weights represent illustrative mathematical
+    preferences and are not clinically validated priorities.
+    Results do not represent actual healthcare capacity or
+    realised patient outcomes.
+
+capacity:
+  total_additional_cases: 100
+  default_max_additional_cases_per_service: 25
+
+objective:
+  strategy: hybrid
+  waiting_weight: 1
+  long_wait_weight: 2
+  relative_long_wait_weight: 3
+
+constraints:
+  enforce_waiting_volume_ceiling: true
+  enforce_service_capacity_ceiling: true
+
+solver:
+  max_time_seconds: 30
+  num_search_workers: 1
+  random_seed: 0

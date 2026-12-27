@@ -408,3 +408,145 @@ def test_pipeline_rejects_missing_scenario_file(
                 / "outputs"
             ),
         )
+
+
+
+def test_pipeline_exports_enhanced_diagnostics(
+    tmp_path: Path,
+) -> None:
+    """Persist enhanced allocation diagnostics in the JSON output.
+
+    The synthetic analytical dataset contains two facilities and
+    two services with a combined waiting volume of 40 cases and
+    17 long waits.
+
+    The existing test scenario allocates all 10 additional cases
+    to the general surgery service.
+    """
+    analytical_data_path = (
+        tmp_path / "analytical.parquet"
+    )
+
+    scenario_path = (
+        tmp_path / "scenario.yml"
+    )
+
+    output_directory = (
+        tmp_path / "outputs"
+    )
+
+    _write_analytical_data(
+        analytical_data_path
+    )
+
+    _write_scenario(
+        scenario_path
+    )
+
+    result = run_optimisation_pipeline(
+        analytical_data_path=analytical_data_path,
+        scenario_path=scenario_path,
+        output_directory=output_directory,
+    )
+
+    diagnostics_payload = json.loads(
+        result.diagnostics_path.read_text(
+            encoding="utf-8"
+        )
+    )
+
+    # Verify capacity reconciliation.
+    assert diagnostics_payload["total_additional_cases"] == 10
+    assert diagnostics_payload["unused_capacity"] == 0
+    assert diagnostics_payload["capacity_utilisation"] == 1.0
+
+    # Verify facility and service participation.
+    assert diagnostics_payload["facilities_considered"] == 2
+
+    assert (
+        diagnostics_payload["facilities_receiving_capacity"]
+        == 1
+    )
+
+    assert diagnostics_payload["services_considered"] == 2
+
+    assert (
+        diagnostics_payload["services_receiving_capacity"]
+        == 1
+    )
+
+    assert diagnostics_payload["services_without_capacity"] == 1
+
+    # Verify participation ratios.
+    assert diagnostics_payload["facility_coverage_ratio"] == 0.5
+    assert diagnostics_payload["service_coverage_ratio"] == 0.5
+
+    # Verify allocation concentration.
+    assert diagnostics_payload["facility_allocation_hhi"] == 10_000
+    assert diagnostics_payload["service_allocation_hhi"] == 10_000
+
+    assert (
+        diagnostics_payload["largest_facility_allocation_share"]
+        == 1.0
+    )
+
+    assert (
+        diagnostics_payload["largest_service_allocation_share"]
+        == 1.0
+    )
+
+    assert (
+        diagnostics_payload["top_three_facility_allocation_share"]
+        == 1.0
+    )
+
+    # Verify observed demand totals.
+    assert diagnostics_payload["total_waiting_volume"] == 40
+    assert diagnostics_payload["total_long_wait_volume"] == 17
+
+    # Verify demand represented by recipient services.
+    assert (
+        diagnostics_payload["allocated_service_waiting_volume"]
+        == 20
+    )
+
+    assert (
+        diagnostics_payload["allocated_service_long_wait_volume"]
+        == 15
+    )
+
+    assert (
+        diagnostics_payload["waiting_volume_coverage_ratio"]
+        == 0.5
+    )
+
+    assert (
+        diagnostics_payload["long_wait_volume_coverage_ratio"]
+        == pytest.approx(15 / 17)
+    )
+
+    # Verify agreement between the model and exported JSON.
+    assert (
+        diagnostics_payload["facility_allocation_hhi"]
+        == result.diagnostics.facility_allocation_hhi
+    )
+
+    assert (
+        diagnostics_payload["service_allocation_hhi"]
+        == result.diagnostics.service_allocation_hhi
+    )
+
+    assert (
+        diagnostics_payload["total_waiting_volume"]
+        == result.diagnostics.total_waiting_volume
+    )
+
+    assert (
+        diagnostics_payload["total_long_wait_volume"]
+        == result.diagnostics.total_long_wait_volume
+    )
+
+    # Preserve the existing detailed diagnostic output.
+    assert len(
+        diagnostics_payload["service_diagnostics"]
+    ) == 2

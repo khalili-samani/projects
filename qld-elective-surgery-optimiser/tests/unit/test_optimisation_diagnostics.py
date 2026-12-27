@@ -618,3 +618,295 @@ def test_rejects_duplicate_input_keys() -> None:
             ),
             scenario=_scenario(),
         )
+
+
+@pytest.mark.parametrize(
+    ("cases", "facility_hhi", "service_hhi", "top_three"),
+    [
+        (
+            (25, 25, 25, 22, 2, 1),
+            4714,
+            2364,
+            0.99,
+        ),
+        (
+            (25, 0, 25, 0, 25, 25),
+            2500,
+            2500,
+            0.75,
+        ),
+        (
+            (25, 0, 25, 0, 25, 24, 1),
+            2452,
+            2452,
+            0.75,
+        ),
+    ],
+)
+def test_allocation_concentration(
+    cases: tuple[int, ...],
+    facility_hhi: int,
+    service_hhi: int,
+    top_three: float,
+) -> None:
+    """Reproduce the three distinct June 2026 concentration patterns.
+
+    Synthetic facility identifiers reproduce the allocation
+    distributions observed in the real-data strategy comparison.
+
+    Both absolute allocation strategies share the same
+    concentration pattern.
+    """
+    keys = (
+        "A",
+        "A",
+        "B",
+        "B",
+        "C",
+        "D",
+        "E",
+    )
+
+    rows = tuple(
+        _input_row(
+            facility_key=keys[i],
+            service_key=str(i),
+            vol_waiting=40,
+            vol_long_waits=5,
+        )
+        for i in range(len(cases))
+    )
+
+    allocations = tuple(
+        _allocation(
+            row=row,
+            additional_cases=count,
+        )
+        for row, count in zip(
+            rows,
+            cases,
+            strict=True,
+        )
+    )
+
+    result = build_optimisation_diagnostics(
+        inputs=rows,
+        summary=_summary(
+            allocations=allocations,
+            total_capacity=100,
+        ),
+        scenario=_scenario(
+            total_capacity=100,
+            service_capacity=25,
+        ),
+    )
+
+    assert result.facility_allocation_hhi == facility_hhi
+    assert result.service_allocation_hhi == service_hhi
+
+    assert (
+        result.top_three_facility_allocation_share
+        == pytest.approx(top_three)
+    )
+
+    assert result.largest_service_allocation_share == 0.25
+
+    assert result.largest_facility_allocation_share == (
+        (cases[0] + cases[1]) / 100
+    )
+
+    assert result.total_additional_cases == 100
+    assert result.capacity_utilisation == 1.0
+    assert result.unused_capacity == 0
+
+
+@pytest.mark.parametrize(
+    "count",
+    [0, 3],
+)
+def test_demand_at_recipient_services(
+    count: int,
+) -> None:
+    """Calculate coverage using observed demand at recipient services.
+
+    Allocation shares use allocated capacity as their denominator.
+    Demand coverage uses the observed eligible demand population.
+    """
+    rows = (
+        _input_row(
+            facility_key="A",
+            service_key="1",
+            vol_waiting=8,
+            vol_long_waits=3,
+        ),
+        _input_row(
+            facility_key="A",
+            service_key="2",
+            vol_waiting=4,
+            vol_long_waits=0,
+        ),
+        _input_row(
+            facility_key="B",
+            service_key="1",
+            vol_waiting=4,
+            vol_long_waits=1,
+        ),
+    )
+
+    allocations = tuple(
+        _allocation(
+            row=row,
+            additional_cases=count if i == 0 else 0,
+        )
+        for i, row in enumerate(rows)
+    )
+
+    result = build_optimisation_diagnostics(
+        inputs=rows,
+        summary=_summary(
+            allocations=allocations,
+            total_capacity=10,
+        ),
+        scenario=_scenario(),
+    )
+
+    assert result.facilities_considered == 2
+    assert result.services_considered == 3
+
+    assert result.facilities_receiving_capacity == (
+        1 if count else 0
+    )
+
+    assert result.services_without_capacity == (
+        2 if count else 3
+    )
+
+    assert result.facility_coverage_ratio == (
+        0.5 if count else 0.0
+    )
+
+    assert result.service_coverage_ratio == pytest.approx(
+        1 / 3 if count else 0
+    )
+
+    assert result.total_waiting_volume == 16
+    assert result.total_long_wait_volume == 4
+
+    assert result.allocated_service_waiting_volume == (
+        8 if count else 0
+    )
+
+    assert result.allocated_service_long_wait_volume == (
+        3 if count else 0
+    )
+
+    assert result.waiting_volume_coverage_ratio == (
+        0.5 if count else 0.0
+    )
+
+    assert result.long_wait_volume_coverage_ratio == (
+        0.75 if count else 0.0
+    )
+
+    assert result.facility_allocation_hhi == (
+        10_000 if count else 0
+    )
+
+    assert result.service_allocation_hhi == (
+        10_000 if count else 0
+    )
+
+    assert result.top_three_facility_allocation_share == (
+        1.0 if count else 0.0
+    )
+
+
+def test_zero_demand_coverage_ratios() -> None:
+    """Return zero coverage ratios when observed demand is zero."""
+    row = _input_row(
+        facility_key="A",
+        service_key="1",
+        vol_waiting=0,
+        vol_long_waits=0,
+    )
+
+    allocation = _allocation(
+        row=row,
+        additional_cases=0,
+    )
+
+    result = build_optimisation_diagnostics(
+        inputs=[row],
+        summary=_summary(
+            allocations=(allocation,),
+            total_capacity=10,
+        ),
+        scenario=_scenario(),
+    )
+
+    assert result.total_waiting_volume == 0
+    assert result.total_long_wait_volume == 0
+
+    assert result.waiting_volume_coverage_ratio == 0.0
+    assert result.long_wait_volume_coverage_ratio == 0.0
+
+    assert result.facility_coverage_ratio == 0.0
+    assert result.service_coverage_ratio == 0.0
+
+    assert result.facility_allocation_hhi == 0.0
+    assert result.service_allocation_hhi == 0.0
+
+    assert result.unused_capacity == 10
+
+
+def test_facility_aggregation_across_multiple_services() -> None:
+    """Aggregate capacity across services belonging to one facility."""
+    rows = (
+        _input_row(
+            facility_key="A",
+            service_key="1",
+            vol_waiting=20,
+            vol_long_waits=5,
+        ),
+        _input_row(
+            facility_key="A",
+            service_key="2",
+            vol_waiting=20,
+            vol_long_waits=5,
+        ),
+    )
+
+    allocations = tuple(
+        _allocation(
+            row=row,
+            additional_cases=5,
+        )
+        for row in rows
+    )
+
+    result = build_optimisation_diagnostics(
+        inputs=rows,
+        summary=_summary(
+            allocations=allocations,
+            total_capacity=10,
+        ),
+        scenario=_scenario(),
+    )
+
+    assert result.facilities_considered == 1
+    assert result.facilities_receiving_capacity == 1
+
+    assert result.services_considered == 2
+    assert result.services_receiving_capacity == 2
+
+    assert result.facility_allocation_hhi == 10_000
+    assert result.service_allocation_hhi == 5_000
+
+    assert result.largest_facility_allocation_share == 1.0
+    assert result.largest_service_allocation_share == 0.5
+
+    assert result.facility_coverage_ratio == 1.0
+    assert result.service_coverage_ratio == 1.0
+
+    assert result.waiting_volume_coverage_ratio == 1.0
+    assert result.long_wait_volume_coverage_ratio == 1.0

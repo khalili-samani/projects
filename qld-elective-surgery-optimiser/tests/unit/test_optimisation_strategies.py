@@ -852,7 +852,7 @@ def test_absolute_long_wait_strategy_handles_zero_long_waits() -> None:
 
 
 @pytest.mark.parametrize(
-    "filename,expected_strategy",
+    ("filename", "expected_strategy"),
     [
         (
             "optimisation_absolute_waiting.yml",

@@ -163,9 +163,10 @@ def run_optimisation_pipeline(
 
     _write_json(
         summary_path,
-        asdict(
-            summary
-        ),
+        {
+            **asdict(summary),
+            "scenario_config": asdict(scenario),
+        },
     )
 
     _write_allocations_csv(

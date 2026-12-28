@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from qld_surgery_optimiser.optimisation.comparison import run_scenario_comparison
 from qld_surgery_optimiser.optimisation.pipeline import (
     run_optimisation_pipeline,
 )
@@ -550,3 +551,34 @@ def test_pipeline_exports_enhanced_diagnostics(
     assert len(
         diagnostics_payload["service_diagnostics"]
     ) == 2
+
+def test_comparison_of_two_pipeline_runs(tmp_path: Path) -> None:
+    """Compare actual solver results using their embedded configuration snapshots."""
+    analytical = tmp_path / "analytical.parquet"
+    scenario = tmp_path / "scenario.yml"
+    results = tmp_path / "results"
+    _write_analytical_data(analytical)
+    _write_scenario(scenario)
+
+    for name in ("integration_test", "alternative_test"):
+        scenario.write_text(
+            scenario.read_text(encoding="utf-8").replace("integration_test", name),
+            encoding="utf-8",
+        )
+        run_optimisation_pipeline(
+            analytical_data_path=analytical,
+            scenario_path=scenario,
+            output_directory=results,
+        )
+
+    comparison = run_scenario_comparison(
+        results_directory=results,
+        output_directory=tmp_path / "comparison",
+    )
+    assert comparison.scenario_count == 2
+    payload = json.loads(comparison.summary_json.read_text(encoding="utf-8"))
+    assert all(
+        row["configuration_source"] == "embedded_snapshot"
+        for row in payload["scenarios"]
+    )
+    assert all(row["total_additional_cases"] == 10 for row in payload["scenarios"])

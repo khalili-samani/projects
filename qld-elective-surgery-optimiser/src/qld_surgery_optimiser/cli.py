@@ -27,6 +27,7 @@ from qld_surgery_optimiser.exceptions import (
 from qld_surgery_optimiser.ingestion.ckan_client import CkanClient
 from qld_surgery_optimiser.ingestion.pipeline import run_ingestion
 from qld_surgery_optimiser.logging_config import configure_logging
+from qld_surgery_optimiser.optimisation.comparison import run_scenario_comparison
 from qld_surgery_optimiser.optimisation.pipeline import (
     run_optimisation_pipeline,
 )
@@ -684,6 +685,45 @@ def optimise(
         f"Diagnostics: "
         f"{result.diagnostics_path}"
     )
+
+
+@app.command("compare")
+def compare(
+    results_directory: Annotated[
+        Path,
+        typer.Option("--results-dir", exists=True, file_okay=False),
+    ],
+    output_directory: Annotated[
+        Path,
+        typer.Option("--output-dir", file_okay=False),
+    ] = Path("reports/outputs/comparison"),
+    scenarios_directory: Annotated[
+        Path | None,
+        typer.Option(
+            "--scenarios-dir",
+            help="Explicit configuration directory for legacy runs.",
+            exists=True,
+            file_okay=False,
+        ),
+    ] = None,
+) -> None:
+    """Compare validated optimisation scenarios and export analytical reports."""
+    try:
+        result = run_scenario_comparison(
+            results_directory=results_directory,
+            output_directory=output_directory,
+            scenarios_directory=scenarios_directory,
+        )
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Comparison failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Comparison completed successfully. Scenarios: {result.scenario_count}")
+    typer.echo(f"Scenario CSV: {result.summary_csv}")
+    typer.echo(f"Scenario JSON: {result.summary_json}")
+    typer.echo(f"Facility allocations: {result.facility_csv}")
+    typer.echo(f"Service allocations: {result.service_csv}")
+    typer.echo(f"Report: {result.report_markdown}")
 
 
 if __name__ == "__main__":

@@ -361,3 +361,69 @@ def test_optimise_command_rejects_invalid_reporting_period(
         "YYYY-MM-DD."
         in result.output
     )
+
+def test_cli_help_exposes_compare_command() -> None:
+    """The comparison command is registered with the main application."""
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "compare" in result.stdout
+
+
+def test_compare_rejects_empty_results(tmp_path: Path) -> None:
+    """Report a controlled CLI error when no completed scenarios exist."""
+    results = tmp_path / "empty"
+    results.mkdir()
+    result = runner.invoke(
+        app,
+        [
+            "compare",
+            "--results-dir",
+            str(results),
+            "--output-dir",
+            str(tmp_path / "report"),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "At least two completed scenarios" in result.output
+
+
+def test_compare_command_exports_reports(tmp_path: Path) -> None:
+    """Compare two solved snapshots through the public CLI."""
+    analytical = tmp_path / "analytical.parquet"
+    scenario = tmp_path / "scenario.yml"
+    results = tmp_path / "results"
+    output = tmp_path / "comparison"
+    _write_analytical_data(analytical)
+    _write_scenario(scenario)
+    for name in ("cli_test", "cli_alternative"):
+        scenario.write_text(
+            scenario.read_text(encoding="utf-8").replace("cli_test", name),
+            encoding="utf-8",
+        )
+        result = runner.invoke(
+            app,
+            [
+                "optimise",
+                "--analytical-data",
+                str(analytical),
+                "--scenario",
+                str(scenario),
+                "--output-dir",
+                str(results),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+
+    result = runner.invoke(
+        app,
+        [
+            "compare",
+            "--results-dir",
+            str(results),
+            "--output-dir",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Comparison completed successfully" in result.output
+    assert (output / "scenario_comparison.json").exists()

@@ -31,6 +31,10 @@ from qld_surgery_optimiser.optimisation.comparison import run_scenario_compariso
 from qld_surgery_optimiser.optimisation.pipeline import (
     run_optimisation_pipeline,
 )
+from qld_surgery_optimiser.optimisation.sensitivity import (
+    parse_integer_list,
+    run_sensitivity_analysis,
+)
 from qld_surgery_optimiser.processing.warehouse import build_warehouse
 from qld_surgery_optimiser.validation.pipeline import run_validation
 
@@ -723,6 +727,62 @@ def compare(
     typer.echo(f"Scenario JSON: {result.summary_json}")
     typer.echo(f"Facility allocations: {result.facility_csv}")
     typer.echo(f"Service allocations: {result.service_csv}")
+    typer.echo(f"Report: {result.report_markdown}")
+
+
+@app.command("sensitivity")
+def sensitivity(
+    analytical_data_path: Annotated[
+        Path,
+        typer.Option("--analytical-data", exists=True, dir_okay=False),
+    ],
+    scenarios_directory: Annotated[
+        Path,
+        typer.Option("--scenarios-dir", exists=True, file_okay=False),
+    ] = Path("configs/scenarios"),
+    output_directory: Annotated[
+        Path,
+        typer.Option("--output-dir", file_okay=False),
+    ] = Path("reports/outputs/sensitivity"),
+    capacities: Annotated[
+        str,
+        typer.Option("--capacities", help="Comma-separated synthetic capacity budgets."),
+    ] = "0,50,100,200,500",
+    hybrid_long_wait_weights: Annotated[
+        str,
+        typer.Option(
+            "--hybrid-long-wait-weights",
+            help="Comma-separated hybrid absolute long-wait weights.",
+        ),
+    ] = "1,2,4,8",
+    reporting_period: Annotated[
+        str | None,
+        typer.Option("--reporting-period", help="Optional ISO date (YYYY-MM-DD)."),
+    ] = None,
+) -> None:
+    """Run controlled capacity and objective-weight sensitivity experiments."""
+    try:
+        result = run_sensitivity_analysis(
+            analytical_data_path=analytical_data_path,
+            scenarios_directory=scenarios_directory,
+            output_directory=output_directory,
+            capacities=parse_integer_list(capacities, label="Capacities"),
+            hybrid_long_wait_weights=parse_integer_list(
+                hybrid_long_wait_weights, label="Hybrid long-wait weights"
+            ),
+            reporting_period=_parse_reporting_period(reporting_period),
+        )
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Sensitivity analysis failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo("Sensitivity analysis completed successfully.")
+    typer.echo(f"Experiments: {result.experiment_count}")
+    typer.echo(f"Optimal: {result.optimal_count}")
+    typer.echo(f"Feasible: {result.feasible_count}")
+    typer.echo(f"Experiments CSV: {result.summary_csv}")
+    typer.echo(f"Allocations CSV: {result.allocations_csv}")
+    typer.echo(f"Summary JSON: {result.summary_json}")
     typer.echo(f"Report: {result.report_markdown}")
 
 

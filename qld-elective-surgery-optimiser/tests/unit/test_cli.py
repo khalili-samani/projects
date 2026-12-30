@@ -427,3 +427,32 @@ def test_compare_command_exports_reports(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "Comparison completed successfully" in result.output
     assert (output / "scenario_comparison.json").exists()
+
+
+def test_sensitivity_command_is_registered() -> None:
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "sensitivity" in result.output
+
+
+def test_sensitivity_command_runs_study(tmp_path: Path) -> None:
+    analytical = tmp_path / "analytical.parquet"
+    configs = tmp_path / "scenarios"
+    configs.mkdir()
+    _write_analytical_data(analytical)
+    _write_scenario(configs / "optimisation_baseline.yml")
+    output = tmp_path / "sensitivity"
+
+    result = runner.invoke(
+        app,
+        [
+            "sensitivity",
+            "--analytical-data", str(analytical),
+            "--scenarios-dir", str(configs),
+            "--capacities", "0,10",
+            "--output-dir", str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Experiments: 2" in result.output
+    assert (output / "sensitivity_summary.json").is_file()
